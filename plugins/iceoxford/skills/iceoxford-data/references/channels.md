@@ -25,9 +25,9 @@ even where the curve is poor).
 | Column | Label | Notes |
 |---|---|---|
 | `com3_a_k` | COM3 A · Broken Cernox | Sensor broken; column is empty. |
-| `com3_b_k` | COM3 B · LTP | Mounted on the same copper plate as the 1K-pot Cernox, wired separately from the loom: the clean reference for 1K-pot changes. |
+| `com3_b_k` | COM3 B · SampleMount LTP (was "LTP") | Wired separately from the loom (no pickup). **From Dec 2026: on the sample mount**; default SMU thermometer. **Before Dec 2026:** on the same copper plate as the 1K-pot Cernox, the clean reference for 1K-pot changes. |
 | `com3_c_k` | COM3 C · 50K Stage | Generic curve; loom. ~52 K when cold. |
-| `com3_d_k` | COM3 D · Sample Mount | |
+| `com3_d_k` | COM3 D · unused (was "Sample Mount") | **Before Dec 2026:** the sample-mount sensor. **From Dec 2026:** unused, readings meaningless. |
 | `com4_a_k` | COM4 A · 1K Pot Cernox | Heater control input and watchdog sensor; loom. ~0.94–0.97 K at base with the pot pumped. |
 | `com4_b_k` | COM4 B · 4K plate | Loom. ~2.8–3.0 K when cold. A fast rise = 4K stage running dry. |
 | `com4_c_k` | COM4 C · Cassette In | Generic curve; loom. |
@@ -35,6 +35,13 @@ even where the curve is poor).
 
 Loom = COM3 C and COM4 A–D share one wiring loom; correlated smooth bumps across them (seen as
 ~30 min pulses on a ~3.85 h cycle in a warm overnight run) are pickup, not temperature.
+
+**Re-mounting, December 2026.** The LTP moved from the 1K-pot plate to the sample mount and
+COM3 D was retired. Controller names changed 2026-12-03 ~14:16 UTC (markers
+`MCP raw COM3: INNAME B,…` / `INNAME D,…`); the physical move date is unknown. Read data before
+December 2026 with the old meanings; for sessions in between, check markers and whether `com3_b_k`
+tracks `com4_a_k`, and call the mounting uncertain. From December 2026 there is no same-plate
+reference for the 1K pot: use `com4_a_k` / `com4_a_r`.
 
 ## Heater loop (COM4 Output 1, heats the 1K pot, control input A)
 

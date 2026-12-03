@@ -62,9 +62,9 @@ The short version:
 | `com4_a_k` / `_r` | **1K pot** Cernox (also the heater's control input and watchdog sensor) | K / Ω |
 | `com4_b_k` | **4K plate** | K |
 | `com4_c_k`, `com4_d_k` | Cassette in / out | K |
-| `com3_b_k` / `_r` | **LTP** sensor, on the same copper plate as the 1K-pot Cernox (clean reference) | K / Ω |
+| `com3_b_k` / `_r` | **LTP** sensor, off the loom. **From Dec 2026: on the sample mount** ("SampleMount LTP"). Before: on the 1K-pot copper plate (clean 1K-pot reference). See caveat 9 | K / Ω |
 | `com3_c_k` | 50K stage | K |
-| `com3_d_k` | Sample mount | K |
+| `com3_d_k` | **Before Dec 2026:** sample mount. **From Dec 2026: unused**, readings meaningless. See caveat 9 | K |
 | `com3_a_k` | "Broken Cernox": no readings, ignore | K |
 | `com4_out1_setp`, `com4_out1_htr` | Heater loop (Output 1, heats the 1K pot) setpoint and output | K, % |
 | `com5_p` | He gauge (INFICON VGC501, pump line after the needle valve) | mbar |
@@ -84,11 +84,16 @@ The short version:
    Gauge repeatability ±2 %, accuracy ±15 %.
 2. **Loom pickup.** COM3 C, COM4 A, B, C, D share one wiring loom. Smooth, simultaneous bumps on
    those sensors but not on the LTP (`com3_b_*`) are a measurement artifact, not temperature.
-   Check against `com3_b_r` before calling a bump thermal.
+   Before Dec 2026, check against `com3_b_r` (same plate as the 1K pot) before calling a 1K-pot
+   bump thermal. From Dec 2026 the LTP is on the sample mount, so there is **no same-plate
+   reference for the 1K pot**: use `com4_a_k` / `com4_a_r` and judge pickup by the loom pattern
+   (simultaneous smooth bumps on several loom sensors).
 3. **Generic curves.** The 50K stage and cassette sensors use generic curves; their kelvin values
    near room temperature (and anywhere warm) are only approximate.
 4. **Labels are current, not historical.** `channels` is overwritten with the monitor's current
-   labels on each archive run. `session_summary` hard-codes COM4 A = 1K pot, COM4 B = 4K plate
+   labels on each archive run, so old sessions show today's names (e.g. COM3 B "SampleMount
+   LTP", COM3 D "unused") even when the sensors meant something else then (caveat 9).
+   `session_summary` hard-codes COM4 A = 1K pot, COM4 B = 4K plate
    (wiring as of 2026-10). If the user mentions rewiring, trust the user.
 5. **4K stage running dry:** a fast rise of `com4_b_k` (e.g. +0.05 → +0.3 K/min) followed by a
    collapse of `com5_p` at an unchanged valve means the 4K stage dried up, not a valve fault.
@@ -103,6 +108,16 @@ The short version:
    (same column names) where `session_id` = X and `ts` > MotherDuck's `max(ts)` for that session;
    say so if you cannot reach Supabase. Data outside sessions is never archived (it lives only
    7 days in Supabase and in the lab PC's local CSVs).
+9. **COM3 B / COM3 D re-mounted around December 2026.** The LTP (`com3_b_*`) moved from the
+   1K-pot copper plate to the sample mount, and COM3 D (the old sample-mount sensor) became
+   unused. The controller names were changed on **2026-12-03 ~14:16 UTC** (raw-command markers
+   `MCP raw COM3: INNAME B,…` and `INNAME D,…`); the physical move date is not known.
+   - Before December 2026: `com3_b_*` = 1K-pot plate (LTP, clean reference), `com3_d_k` = sample
+     mount.
+   - From 2026-12-03 ~14:16 UTC: `com3_b_*` = sample mount, `com3_d_*` = meaningless.
+   - Sessions in between (late Nov – 2026-12-03): check markers around then and the data itself
+     (does `com3_b_k` track `com4_a_k`?), and tell the user the mounting is uncertain.
+   - The LTP is still wired off the loom, so it still has no loom pickup.
 
 ## SMU sample resistance
 
@@ -121,7 +136,7 @@ Two Keysight B2962A SMUs measure sample resistance 4-wire with triple current re
   - result: `i_set` (A); `r` (Ω) from the fit V_k = R·I_k + v_off + v_drift·k, i.e.
     ((V1+V3)/2 − V2)/((I1+I3)/2 − I2); `v`; `v_off` (thermal EMF, V); `v_drift` (V per point);
     raw `v1`..`v3`, `i1`..`i3`.
-  - thermometer: `t_sensor` (default `COM3:B:K`, the LTP; user-selectable), `t_mean`, `t_first`,
+  - thermometer: `t_sensor` (default `COM3:B:K`, the LTP, on the sample mount; user-selectable), `t_mean`, `t_first`,
     `t_last` (K over [ts, ts_end]), `t_n` (samples; the sensor is read every 0.25 s during a run,
     so ~2–6; **0 = interpolated** from neighbours).
   - settings: `period` (s per point), `meas_delay`, `nplc`.
@@ -136,9 +151,10 @@ Caveats:
 2. **Superconducting R is noise around zero and can be negative.** No blind `log10(r)`; filter
    `r > 0` or use a symlog/linear axis, and say so.
 3. **Compare per slot AND current.** Tc shifts down with higher current; never pool currents.
-4. **The thermometer is usually not on the sample.** Default `t_sensor` is the LTP on the 1K-pot
-   plate; check `t_sensor` and expect lag/offset to the sample during fast sweeps
-   (compare `t_first` vs `t_last`).
+4. **Check `t_sensor`.** The default `COM3:B:K` (the LTP) is on the sample mount (since
+   December 2026, before any SMU data), so with it `t_mean` is the sample-mount temperature. A run
+   with another `t_sensor` is not on the sample: say so. Either way the sample can lag the mount
+   during fast sweeps (compare `t_first` vs `t_last`).
 
 ## Markers
 
@@ -274,7 +290,7 @@ from x group by all order by slot, i_set;
 
 SMU rows with other sensors at the same second:
 ```sql
-select m.ts, m.slot, m.i_set, m.r, m.t_sensor, m.t_mean, g.com3_d_k as sample_mount_k
+select m.ts, m.slot, m.i_set, m.r, m.t_sensor, m.t_mean, g.com4_a_k as pot_k, g.com4_b_k as plate_k
 from smu_measurements m
 join readings g on g.session_id = m.session_id and g.ts = date_trunc('second', m.ts)
 where m.session_id = 6 and m.current_ok order by m.ts;  -- then bucket it
