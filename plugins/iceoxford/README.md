@@ -5,7 +5,8 @@ Skills for working with data from the ICEOxford cryostat monitor.
 - **`iceoxford-data`**: how to find, query and interpret the cloud recording sessions archived
   in MotherDuck (database `iceoxford`): tables, the meaning of every channel column, caveats that
   change conclusions (He gauge unit change, loom pickup, generic sensor curves, running sessions
-  still partly in Supabase) and tested DuckDB query recipes. Read only.
+  still partly in Supabase), SMU sample resistance (`smu_measurements`, R-T curves, Tc) and tested
+  DuckDB query recipes. Read only.
 
 Needs the MotherDuck MCP connector, signed in to an account that can read `iceoxford`.
 

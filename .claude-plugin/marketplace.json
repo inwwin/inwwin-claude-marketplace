@@ -11,7 +11,7 @@
       "name": "iceoxford",
       "source": "./plugins/iceoxford",
       "description": "Query and interpret the ICEOxford cryostat session archive in MotherDuck (sessions, 1 Hz readings, event markers, channel meanings and caveats).",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "category": "data"
     }
   ]

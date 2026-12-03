@@ -1,6 +1,6 @@
 ---
 name: iceoxford-data
-description: How to find, query and correctly interpret the ICEOxford cryostat recording sessions archived in MotherDuck (database `iceoxford`) - temperatures of the 1K pot, 4K plate, 50K stage, sample mount and cassettes, He gauge and dump pressures, needle valve, heater loop, F-70 compressor, CoBrite laser and Thorlabs power meter, plus event markers. Use whenever someone asks about a cooldown, a session, a step test, cryostat temperatures or pressures, "the run where ...", or wants a plot, dashboard or analysis of ICEOxford data through the MotherDuck MCP.
+description: How to find, query and correctly interpret the ICEOxford cryostat recording sessions archived in MotherDuck (database `iceoxford`) - temperatures of the 1K pot, 4K plate, 50K stage, sample mount and cassettes, He gauge and dump pressures, needle valve, heater loop, F-70 compressor, CoBrite laser, Thorlabs power meter and SMU sample resistance (Keysight B2962A 4-wire sweeps, R vs T, Tc), plus event markers. Use whenever someone asks about a cooldown, a session, a step test, cryostat temperatures or pressures, SMU sample resistance / Tc, an R-T curve or superconducting transition, "the run where ...", or wants a plot, dashboard or analysis of ICEOxford data through the MotherDuck MCP.
 ---
 
 # ICEOxford session data in MotherDuck
@@ -29,13 +29,21 @@ session ends or is edited). You read the MotherDuck copy.
 | Table | Grain | Key columns |
 |---|---|---|
 | `sessions` | one row per session | `id`, `started_at`, `ended_at` (NULL = still running), `name`, `notes`, `tags varchar[]` |
-| `session_summary` (view) | one row per session | sessions columns + `duration`, `seconds_recorded`, `first_ts`, `last_ts`, `min_1k_pot_k` (COM4 A), `min_4k_plate_k` (COM4 B), `max_heater_pct`, `laser_used`, `power_meter_used`, `markers`, `marker_labels` (list, in time order) |
+| `session_summary` (view) | one row per session | sessions columns + `duration`, `seconds_recorded`, `first_ts`, `last_ts`, `min_1k_pot_k` (COM4 A), `min_4k_plate_k` (COM4 B), `max_heater_pct`, `laser_used`, `power_meter_used`, `smu_used`, `smu_lists`, `markers`, `marker_labels` (list, in time order) |
 | `readings` | one row per **second** of a session | `session_id`, `ts` (whole second), `uploaded_at`, then one column per channel |
 | `markers` | one row per event | `session_id`, `ts`, `label` (free text) |
 | `manual_readings` | one row per typed value | `session_id`, `ts`, `channel` (`MAN:CHAMBER:P` cryostat chamber, `MAN:FORE:P` turbo foreline), `value` (mbar) |
+| `smu_measurements` | one row per SMU sample per list (~1.5 s) | `session_id`, `ts`, `slot` (S1–S4), `sample`, `level`, `i_set`, `r`, `t_mean`, `current_ok`; see [SMU sample resistance](#smu-sample-resistance) |
 | `channels` | one row per channel | `key` (e.g. `COM4:A:K`), `column_name` (`com4_a_k`), `source`, `label`, `quantity`, `unit` |
 
 There are no primary keys or indexes; filter on `session_id` and a `ts` range.
+
+**SMU schema is new (2026-12).** `smu_measurements`, the `smu_*` readings columns and the
+`smu_used`/`smu_lists` summary columns may not exist yet in `iceoxford` (they arrive when the
+user applies the migration and re-runs `motherduck/schema.sql`). Check first:
+`select count(*) from information_schema.tables where table_catalog = 'iceoxford' and table_name = 'smu_measurements'`
+(and `information_schema.columns` for `session_summary.smu_used`). If missing, say so: no SMU data
+has been archived to the real database yet.
 
 **`readings` values:** each is the **mean of that second's samples**; NULL means the channel was
 not sampled that second (instrument disconnected, on-demand instrument off, read error). Values
@@ -65,6 +73,7 @@ The short version:
 | `valve_out`, `valve_sp` | Software valve PID: command and pressure setpoint (logged in manual mode too) | %, mbar |
 | `com8_t1`, `t2`, `t3` | Sumitomo F-70 compressor: He discharge, water out, water in | °C |
 | `pm_w` | Thorlabs power meter, W as read (negative = needs zeroing). dBm = `10*log10(pm_w/1e-3)`, only for `pm_w > 0` | W |
+| `smu_s<1-4>_l<1-5>_r` / `_i` / `_v` | SMU sample slot 1–4, current level 1–5: resistance, set current, voltage. Mostly NULL; prefer `smu_measurements` | Ω / A / V |
 | `las_*` | CoBrite DX1 tunable laser: `las_wl` nm, `las_f` THz (coarse), `las_off` GHz (fine tune), `las_p` set power dBm, `las_on`, `las_busy` (tuning), `las_tchip`/`las_tbase` °C, `las_ild`/`las_itec` mA | |
 
 ## Caveats that change conclusions
@@ -95,6 +104,42 @@ The short version:
    say so if you cannot reach Supabase. Data outside sessions is never archived (it lives only
    7 days in Supabase and in the lab PC's local CSVs).
 
+## SMU sample resistance
+
+Two Keysight B2962A SMUs measure sample resistance 4-wire with triple current reversal
+(+I, −I, +I). Runs are on demand (user or MCP), so most sessions have none:
+`select id, name, smu_lists from session_summary where smu_used`.
+
+- **Slots:** S1 = SMU A ch1, S2 = A ch2, S3 = B ch1, S4 = B ch2 (A = serial MY52351139,
+  B = MY52350863). `smu_measurements.sample` is the user's sample name **at that time**;
+  `channels.label` (`S1 · <name> · L1`) holds only the latest name. Group by `slot` and report
+  `sample`.
+- **`smu_measurements`** (one row per sample per list, de-duplicated on session_id, ts, slot):
+  - when: `ts` (INIT of the list), `ts_end`, `run_started`; `cycle` (changing currents/repeats
+    starts a new cycle at level 1).
+  - what: `slot`, `sample`, `smu` (A/B), `channel`, `level` (1-based), `rep` (1-based).
+  - result: `i_set` (A); `r` (Ω) from the fit V_k = R·I_k + v_off + v_drift·k, i.e.
+    ((V1+V3)/2 − V2)/((I1+I3)/2 − I2); `v`; `v_off` (thermal EMF, V); `v_drift` (V per point);
+    raw `v1`..`v3`, `i1`..`i3`.
+  - thermometer: `t_sensor` (default `COM3:B:K`, the LTP; user-selectable), `t_mean`, `t_first`,
+    `t_last` (K over [ts, ts_end]), `t_n` (samples; the sensor is read every 0.25 s during a run,
+    so ~2–6; **0 = interpolated** from neighbours).
+  - settings: `period` (s per point), `meas_delay`, `nplc`.
+  - `current_ok`: every measured |I| within 1 % of `i_set`. **False = voltage compliance**
+    (`v_limit`, default 0.2 V) **or an open contact: exclude from fits** (`where current_ok`).
+- **Readings columns** `smu_s<n>_l<m>_r/_i/_v`: per-second means, one sample per list; most
+  seconds NULL because levels interleave. `_v` = R·mean|I| (offset and drift removed).
+
+Caveats:
+1. **Level ≠ current.** The current behind a level index can change mid-session when the user
+   edits currents. Always read `i_set` (or `_i`), never infer the current from the level number.
+2. **Superconducting R is noise around zero and can be negative.** No blind `log10(r)`; filter
+   `r > 0` or use a symlog/linear axis, and say so.
+3. **Compare per slot AND current.** Tc shifts down with higher current; never pool currents.
+4. **The thermometer is usually not on the sample.** Default `t_sensor` is the LTP on the 1K-pot
+   plate; check `t_sensor` and expect lag/offset to the sample during fast sweeps
+   (compare `t_first` vs `t_last`).
+
 ## Markers
 
 Markers are the lab notebook: free text written by the user, by MCP clients (other Claude
@@ -108,6 +153,12 @@ sessions) and by scripts. Common families (numbers vary):
   `valve preset '<name>': …`, `valve presets edited '<name>'`: valve settings changes.
 - `heater loop: setpoint X K, ramp Y K/min, PID p/i/d`, `T step: SP a -> b K, P… I… D…`,
   `Loop: setpoint a -> b K (… overshoot … mK)`: heater-loop changes and their measured response.
+- `SMU sweep started: S1, S2 at 1µ, 10µ, 100µ A; repeats 3,1,1; period 0.5 s`,
+  `SMU sweep paused (0 A, outputs on)`, `SMU sweep resumed`,
+  `SMU sweep stopped (0 A, outputs off)` / `… (monitor closing; 0 A, outputs off)`,
+  `SMU lost contact: …`, `SMU sweep gave up after 60 s: …`, and parameter changes such as
+  `SMU S1 currents 1µ, 10µ, 100µ → 2µ, 20µ A; repeats 3,1,1 → 1,1; period 0.5 → 1 s`.
+  `(MCP)` is appended when an agent started it. Use them to split a session into runs.
 - `power meter connected …`, `laser connected COM20 (MCP)`, `remote control allowed …`,
   `cloud session #N '…' resumed after M min`: housekeeping.
 
@@ -194,6 +245,39 @@ where gap > interval '30 seconds' order by gap_start;
 Manual pressures (chamber vacuum, foreline):
 ```sql
 select ts, channel, value from manual_readings where session_id = 2 order by ts;
+```
+
+SMU R-T curve (per slot and current, 0.01 K bins):
+```sql
+select slot, any_value(sample) as sample, level, i_set, round(t_mean, 2) as t_k,
+       median(r) as r_ohm, count(*) as n
+from smu_measurements where session_id = 6 and current_ok
+group by slot, level, i_set, t_k order by slot, i_set, t_k;
+```
+
+SMU Tc at the 50 % point (normal-state R = median over the top 3 K of each curve; on the binned
+curve, the highest-T crossing of R_n/2). Sanity-check against the R-T curve: noisy or partial
+transitions can cross more than once.
+```sql
+with c as (select slot, i_set, round(t_mean, 2) as t_k, median(r) as r
+           from smu_measurements where session_id = 6 and current_ok group by all),
+rn as (select slot, i_set, median(r) as r_n from c
+       where t_k >= (select max(t_k) - 3 from c c2 where c2.slot = c.slot and c2.i_set = c.i_set)
+       group by all),
+x as (select c.*, rn.r_n, lag(t_k) over w as t_prev, lag(r) over w as r_prev
+      from c join rn using (slot, i_set) window w as (partition by slot, i_set order by t_k))
+select slot, i_set, any_value(r_n) as r_normal_ohm,
+       max(t_prev + (0.5 * r_n - r_prev) * (t_k - t_prev) / nullif(r - r_prev, 0))
+         filter (where (r_prev - 0.5 * r_n) * (r - 0.5 * r_n) <= 0) as tc50_k
+from x group by all order by slot, i_set;
+```
+
+SMU rows with other sensors at the same second:
+```sql
+select m.ts, m.slot, m.i_set, m.r, m.t_sensor, m.t_mean, g.com3_d_k as sample_mount_k
+from smu_measurements m
+join readings g on g.session_id = m.session_id and g.ts = date_trunc('second', m.ts)
+where m.session_id = 6 and m.current_ok order by m.ts;  -- then bucket it
 ```
 
 For charts or dashboards, follow the MotherDuck MCP's own dive guide (`get_dive_guide`); keep

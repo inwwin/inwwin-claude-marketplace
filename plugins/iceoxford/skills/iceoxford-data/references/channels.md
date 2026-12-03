@@ -15,6 +15,7 @@ the monitor's labels as of 2026-11; the live list is `select * from channels`.
 | software | Needle-valve PID in the monitor | `valve_sp`, `valve_out` |
 | USB | Thorlabs PM100D optical power meter (on demand) | `pm_w` |
 | COM20 | ID Photonics CoBrite DX1 tunable laser (on demand) | `las_*` |
+| USB | 2× Keysight B2962A SMU, sample resistance (on demand): A = MY52351139, B = MY52350863 | `smu_s<1-4>_l<1-5>_{r,i,v}`, table `smu_measurements` |
 
 ## Temperatures
 
@@ -76,3 +77,15 @@ logged.)
   tuning in progress, `las_tchip` / `las_tbase` chip / base temperature (°C), `las_ild` diode
   current and `las_itec` TEC current (mA). NULL = laser not connected. A coarse tune switches the
   output off for ~1 s.
+
+## Sample resistance (2× Keysight B2962A, on demand)
+
+- Slots: S1 = SMU A ch1, S2 = A ch2, S3 = B ch1, S4 = B ch2. 4-wire, triple current reversal
+  (+I, −I, +I), up to 5 current levels per slot, interleaved, with repeats per level.
+- `smu_s<n>_l<m>_r` (Ω), `_i` (set current, A), `_v` (V = R·mean|I|, offset and drift removed):
+  per-second means, one sample per list (~1.5 s); NULL most seconds.
+- Labels look like `S1 · <sample name> · L1`, the latest name only; the name at measurement time
+  is `smu_measurements.sample`. The current behind a level can change mid-session: read `_i`.
+- Full per-sample detail (raw V/I triplets, thermal EMF, drift, thermometer stats, compliance
+  flag `current_ok`, settings) is in `smu_measurements`; see SKILL.md.
+- Voltage compliance `v_limit` defaults to 0.2 V; a run gives up after 60 s without contact.
